@@ -4,8 +4,9 @@ import { coreDeps } from "@/lib/server/cloudflare";
 import { currentUser } from "@/lib/server/session";
 
 /**
- * Saves a code for the signed-in user. Body: `{ kind?, contentType?, destination, title?, style?, logo? }`;
+ * Saves a code for the signed-in user. Body: `{ kind?, contentType?, destination, title?, style?, logo?, programme? }`;
  * `kind` is "dynamic" (default) or "static". A static code saved again answers the existing one.
+ * With a `programme` we host its page and the dynamic code points there; `destination` isn't needed.
  */
 export async function POST(request: Request) {
 	return handle(request, async () => {
@@ -21,6 +22,8 @@ export async function POST(request: Request) {
 			style: body?.style ?? null,
 			// A data URL; checked by createCode.
 			logo: typeof body?.logo === "string" ? body.logo : null,
+			// Checked by createCode (validateProgramme).
+			programme: body?.programme,
 		});
 		return result.ok ? Response.json(result.value, { status: 201 }) : failureResponse(result);
 	});

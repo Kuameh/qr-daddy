@@ -11,6 +11,7 @@ import {
   validateDestination,
   recordScan,
   LINK_CACHE_TTL_SECONDS,
+  MAX_CODES_PER_USER,
 } from "../src";
 import { randomSlug } from "../src/random";
 import { signIn, START, testDeps, unwrap } from "./helpers";
@@ -220,4 +221,50 @@ describe("resolveSlug", () => {
     expect(keys[0]?.expiration).toBeGreaterThan(Date.now() / 1000);
     expect(keys[0]?.expiration).toBeLessThanOrEqual(Date.now() / 1000 + LINK_CACHE_TTL_SECONDS + 5);
   });
+});
+
+describe("limits on what one person can store", () => {
+  /** A user one code short of the limit. */
+  async function almostFull(deps: Parameters<typeof signIn>[0]) {
+    const user = await signIn(deps);
+    await env.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
+       INSERT INTO codes (id, user_id, kind, destination, created_at, updated_at)
+       SELECT ?1 || i, ?1, 'static', 'text ' || i, 1, 1 FROM n`,
+    ).bind(user.id, MAX_CODES_PER_USER - 1).run();
+    return user;
+  }
+  const full = { ok: false, code: "too_many_codes", message: expect.stringContaining("Delete one") };
+
+  it("stops at the limit under parallel requests, and frees a place on delete", async () => {
+    const { deps } = testDeps();
+    const user = await almostFull(deps);
+    const made = await Promise.all(Array.from({ length: 5 }, (_, i) => createCode(deps, user.id, { destination: `https://example.com/${i}` })));
+    expect(made.filter((r) => r.ok)).toHaveLength(1);
+    expect(made.find((r) => !r.ok)).toEqual(full);
+    expect(await createCode(deps, user.id, { kind: "static", destination: "new text" })).toEqual(full);
+    // Downloading a code they already have still works.
+    unwrap(await createCode(deps, user.id, { kind: "static", destination: "text 1" }));
+    // Nobody else is affected.
+    unwrap(await createCode(deps, (await signIn(deps)).id, { destination: "https://example.com" }));
+
+    unwrap(await deleteCode(deps, user.id, `${user.id}1`));
+    unwrap(await createCode(deps, user.id, { kind: "static", destination: "new text" }));
+  });
+
+  it("drops the logo and style with a deleted code", async () => {
+    const { deps } = testDeps();
+    const user = await signIn(deps);
+    const code = unwrap(await createCode(deps, user.id, { destination: "https://example.com", logo: "data:image/png;base64,AAAA", style: { pattern: "dots" } }));
+    unwrap(await deleteCode(deps, user.id, code.id));
+    expect(await env.DB.prepare("SELECT logo, style_json FROM codes WHERE id = ?").bind(code.id).first()).toEqual({ logo: null, style_json: null });
+  });
+});
+
+it("keeps codes working when KV refuses writes", async () => {
+  const { deps } = testDeps();
+  const user = await signIn(deps);
+  const kv = { get: async () => null, put: async () => { throw new Error("KV PUT failed: 429 Too Many Requests"); } } as unknown as KVNamespace;
+  const code = unwrap(await createCode({ ...deps, kv }, user.id, { destination: "https://example.com" }));
+  expect(await resolveSlug({ ...deps, kv }, code.slug)).toEqual({ codeId: code.id, destination: "https://example.com" });
 });

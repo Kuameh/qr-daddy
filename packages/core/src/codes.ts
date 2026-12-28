@@ -1,9 +1,13 @@
 import { DataTooLongError, encode } from "@qr-daddy/qr";
 import { clock, DAY_MS, fail, ok, type Deps, type Failure, type Result } from "./deps";
+import { validateProgramme } from "./programmes";
 import { isSlug, randomSlug } from "./random";
 
 export const SHORT_LINK_ORIGIN = "https://q.ashiangmor.com";
 export const APP_ORIGIN = "https://qr.ashiangmor.com";
+
+/** Where we host the programme behind a dynamic code: the code's own slug, on the app. */
+export const programmeUrl = (slug: string) => `${APP_ORIGIN}/p/${slug}`;
 
 const MAX_DESTINATION_LENGTH = 2048;
 /** Roughly what one QR code holds; the generator stops well before this. */
@@ -16,6 +20,8 @@ const MAX_STYLE_LENGTH = 10_000;
  * nearly all logos far below this.
  */
 export const MAX_LOGO_LENGTH = 200_000;
+/** Live codes one person can keep. With full-size logos that is about 40 MB of the shared database. */
+export const MAX_CODES_PER_USER = 200;
 // The logo ends up inside SVG markup, so only plain base64 raster images get through.
 const LOGO_PATTERN = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const SLUG_ATTEMPTS = 5;
@@ -79,7 +85,13 @@ export interface CodeInput {
   kind?: CodeKind;
   /** Required for static codes; dynamic codes are always "link". */
   contentType?: ContentType;
-  destination: string;
+  /** Required unless `programme` is given: a programme code points to the page we host for it. */
+  destination?: string;
+  /**
+   * An event programme to host (see validateProgramme, which checks it). Dynamic codes only.
+   * Its title names the code when `title` is blank.
+   */
+  programme?: unknown;
   /** Blank or null means no title. */
   title?: string | null;
   /** Any JSON-serialisable value; null means none. */
@@ -88,8 +100,8 @@ export interface CodeInput {
   logo?: string | null;
 }
 
-/** Omitted fields are left as they are. A static code's destination can't change. */
-export type CodePatch = Partial<Pick<CodeInput, "destination" | "title" | "style" | "logo">>;
+/** Omitted fields are left as they are. A static code's destination can't change. A new `programme` renames the code to its title unless `title` is given too. */
+export type CodePatch = Partial<Pick<CodeInput, "destination" | "title" | "style" | "logo" | "programme">>;
 
 export type CodeInputFailure =
   | "bad_destination"
@@ -97,7 +109,9 @@ export type CodeInputFailure =
   | "title_too_long"
   | "style_too_large"
   | "bad_logo"
-  | "fixed_content";
+  | "fixed_content"
+  | "bad_programme"
+  | "too_many_codes";
 
 /** The KV value stored under each slug. */
 export interface LinkTarget {
@@ -205,8 +219,12 @@ function serializeStyle(style: unknown): Result<string | null, "style_too_large"
   return ok(json);
 }
 
+/** SQL that is true while the user can add a code. Part of the insert itself, so parallel requests can't pass it together. */
+const belowCodeLimit = (userId: string) =>
+  `(SELECT COUNT(*) FROM codes WHERE user_id = ${userId} AND deleted_at IS NULL) < ${MAX_CODES_PER_USER}`;
+
 /**
- * Saves a code for the user. `userId` must come from the session.
+ * Saves a code for the user, up to {@link MAX_CODES_PER_USER} live ones. `userId` must come from the session.
  *
  * Dynamic (the default): gets a fresh 6-character slug and is published to KV so it scans straight away.
  * Static: stores the exact QR text, with no slug and nothing in KV. Saving the same content again
@@ -231,10 +249,15 @@ export async function createCode(
   }
   const logo = validateLogo(input.logo);
   if (!logo.ok) return logo;
-  const destination =
-    kind === "static" ? validateStaticContent(input.destination, logo.value !== null) : validateDestination(input.destination);
+  const programme = kind === "dynamic" && input.programme !== undefined ? validateProgramme(input.programme) : null;
+  if (programme && !programme.ok) return programme;
+  // A programme's destination is its own page, known once the slug is.
+  const content = input.destination ?? "";
+  const destination = programme
+    ? ok("")
+    : kind === "static" ? validateStaticContent(content, logo.value !== null) : validateDestination(content);
   if (!destination.ok) return destination;
-  const title = validateTitle(input.title);
+  const title = validateTitle(input.title?.trim() || programme?.value.title.slice(0, MAX_TITLE_LENGTH));
   if (!title.ok) return title;
   const style = serializeStyle(input.style);
   if (!style.ok) return style;
@@ -247,30 +270,47 @@ export async function createCode(
     const row = await deps.db
       .prepare(
         `INSERT INTO codes (id, user_id, kind, content_type, slug, destination, title, style_json, logo, created_at, updated_at)
-         VALUES (?, ?, 'static', ?, NULL, ?, ?, ?, ?, ?, ?)
+         SELECT ?1, ?2, 'static', ?3, NULL, ?4, ?5, ?6, ?7, ?8, ?8
+         WHERE ${belowCodeLimit("?2")}
+           OR EXISTS (SELECT 1 FROM codes WHERE user_id = ?2 AND destination = ?4 AND kind = 'static' AND deleted_at IS NULL)
          ON CONFLICT (user_id, destination) WHERE kind = 'static' AND deleted_at IS NULL
          DO UPDATE SET style_json = excluded.style_json, logo = excluded.logo,
            title = COALESCE(codes.title, excluded.title), updated_at = excluded.updated_at
          RETURNING ${CODE_COLUMNS}`,
       )
-      .bind(id, userId, contentType, destination.value, title.value, style.value, logo.value, now, now)
+      .bind(id, userId, contentType, destination.value, title.value, style.value, logo.value, now)
       .first<LogoRow>();
-    return ok(toCode(row!));
+    return row ? ok(toCode(row)) : tooManyCodes();
   }
 
   for (let attempt = 0; attempt < SLUG_ATTEMPTS; attempt++) {
     const slug = (deps.newSlug ?? randomSlug)();
-    const row = await deps.db
-      .prepare(
-        `INSERT INTO codes (id, user_id, slug, destination, title, style_json, logo, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING RETURNING ${CODE_COLUMNS}`,
-      )
-      .bind(id, userId, slug, destination.value, title.value, style.value, logo.value, now, now)
-      .first<LogoRow>();
+    const pointsTo = programme ? programmeUrl(slug) : destination.value;
+    const statements = [
+      deps.db
+        .prepare(
+          `INSERT INTO codes (id, user_id, slug, destination, title, style_json, logo, created_at, updated_at)
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8 WHERE ${belowCodeLimit("?2")}
+           ON CONFLICT (slug) DO NOTHING RETURNING ${CODE_COLUMNS}`,
+        )
+        .bind(id, userId, slug, pointsTo, title.value, style.value, logo.value, now),
+    ];
+    if (programme) {
+      // Same transaction, and nothing to insert when the slug was taken or the person is at the limit.
+      statements.push(
+        deps.db
+          .prepare("INSERT INTO programmes (code_id, content_json) SELECT id, ? FROM codes WHERE id = ?")
+          .bind(JSON.stringify(programme.value), id),
+      );
+    }
+    const [inserted] = await deps.db.batch<LogoRow>(statements);
+    const row = inserted.results[0];
     if (row) {
-      await putLink(deps, slug, { codeId: id, destination: destination.value });
+      await cacheLink(deps, slug, { codeId: id, destination: pointsTo });
       return ok(toCode(row));
     }
+    const room = await deps.db.prepare(`SELECT ${belowCodeLimit("?1")} AS room`).bind(userId).first<number>("room");
+    if (!room) return tooManyCodes();
   }
   throw new Error(`No free slug after ${SLUG_ATTEMPTS} attempts`);
 }
@@ -296,8 +336,11 @@ export async function updateCode(
     sets.push("destination = ?");
     values.push(destination.value);
   }
-  if (patch.title !== undefined) {
-    const title = validateTitle(patch.title);
+  const programme = patch.programme !== undefined ? validateProgramme(patch.programme) : null;
+  if (programme && !programme.ok) return programme;
+  const newTitle = patch.title ?? programme?.value.title.slice(0, MAX_TITLE_LENGTH) ?? patch.title;
+  if (newTitle !== undefined) {
+    const title = validateTitle(newTitle);
     if (!title.ok) return title;
     sets.push("title = ?");
     values.push(title.value);
@@ -326,13 +369,28 @@ export async function updateCode(
   sets.push("updated_at = ?");
   values.push(clock(deps));
   const onlyDynamic = patch.destination !== undefined ? " AND kind = 'dynamic'" : "";
+  // A programme can only replace one: a plain link or static code has no page to put it on.
+  const onlyProgramme = programme ? " AND EXISTS (SELECT 1 FROM programmes p WHERE p.code_id = codes.id)" : "";
 
-  const row = await deps.db
-    .prepare(
-      `UPDATE codes SET ${sets.join(", ")} WHERE id = ? AND user_id = ? AND deleted_at IS NULL${onlyDynamic} RETURNING ${CODE_COLUMNS}`,
-    )
-    .bind(...values, codeId, userId)
-    .first<LogoRow>();
+  const statements = [
+    deps.db
+      .prepare(
+        `UPDATE codes SET ${sets.join(", ")} WHERE id = ? AND user_id = ? AND deleted_at IS NULL${onlyDynamic}${onlyProgramme} RETURNING ${CODE_COLUMNS}`,
+      )
+      .bind(...values, codeId, userId),
+  ];
+  if (programme) {
+    statements.push(
+      deps.db
+        .prepare(
+          `UPDATE programmes SET content_json = ?
+           WHERE code_id = (SELECT id FROM codes WHERE id = ? AND user_id = ? AND deleted_at IS NULL)`,
+        )
+        .bind(JSON.stringify(programme.value), codeId, userId),
+    );
+  }
+  const [updated] = await deps.db.batch<LogoRow>(statements);
+  const row = updated.results[0];
   if (!row) {
     // Nothing changed either way; this read only picks the message.
     if (onlyDynamic && (await kindAndContent(deps, userId, codeId))?.kind === "static") return fixedContent();
@@ -407,8 +465,8 @@ export async function getCode(deps: Deps, userId: string, codeId: string): Promi
 }
 
 /**
- * Soft-deletes the user's code (its slug is never reused), deletes its scans, and removes the
- * slug from KV, so scans get the "not active" page. A static code has no slug: printed copies
+ * Soft-deletes the user's code (its slug is never reused), deletes its logo, style, scans and programme, and
+ * removes the slug from KV, so scans get the "not active" page. A static code has no slug: printed copies
  * keep working, because the content is in the code itself.
  */
 export async function deleteCode(
@@ -419,12 +477,15 @@ export async function deleteCode(
   const now = clock(deps);
   const row = await deps.db
     .prepare(
-      "UPDATE codes SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL RETURNING slug",
+      "UPDATE codes SET deleted_at = ?, updated_at = ?, logo = NULL, style_json = NULL WHERE id = ? AND user_id = ? AND deleted_at IS NULL RETURNING slug",
     )
     .bind(now, now, codeId, userId)
     .first<{ slug: string | null }>();
   if (!row) return notFound();
-  await deps.db.prepare("DELETE FROM scans WHERE code_id = ?").bind(codeId).run();
+  await deps.db.batch([
+    deps.db.prepare("DELETE FROM scans WHERE code_id = ?").bind(codeId),
+    deps.db.prepare("DELETE FROM programmes WHERE code_id = ?").bind(codeId),
+  ]);
   if (row.slug !== null) await deps.kv.delete(row.slug);
   return ok();
 }
@@ -443,7 +504,7 @@ export async function resolveSlug(deps: Deps, slug: string): Promise<LinkTarget 
     .first<{ id: string; destination: string }>();
   if (!row) return null;
   const target = { codeId: row.id, destination: row.destination };
-  await putLink(deps, slug, target);
+  await cacheLink(deps, slug, target);
   return target;
 }
 
@@ -455,6 +516,19 @@ export const LINK_CACHE_TTL_SECONDS = 600;
 
 function putLink(deps: Deps, slug: string, target: LinkTarget): Promise<void> {
   return deps.kv.put(slug, JSON.stringify(target), { expirationTtl: LINK_CACHE_TTL_SECONDS });
+}
+
+/**
+ * putLink for when D1 already answers for the slug, so a refused write only costs speed. KV refuses
+ * more than one write a second to a slug (many people scanning at once) and writes over the daily
+ * quota; neither may stop a printed code from working.
+ */
+async function cacheLink(deps: Deps, slug: string, target: LinkTarget): Promise<void> {
+  await putLink(deps, slug, target).catch((error) => console.error("Short link not cached", error));
+}
+
+function tooManyCodes(): Failure<"too_many_codes"> {
+  return fail("too_many_codes", `You've saved ${MAX_CODES_PER_USER} codes, which is the most we can keep for you. Delete one you don't use, then try again.`);
 }
 
 function fixedContent(): Failure<"fixed_content"> {

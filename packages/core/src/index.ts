@@ -7,6 +7,9 @@
 // from Your codes matches the print; only getCode/createCode/updateCode return it, listCodes says
 // whether there is one (`hasLogo`).
 //
+// A dynamic code can carry an event programme (`programme` in createCode/updateCode): we host it at
+// `programmeUrl(slug)` and the code points there, so scans, style, logo and delete stay the same.
+//
 // Every function takes `Deps` first: `{ db: env.DB, kv: env.LINKS }`. Functions that read or
 // write a user's data take `userId`, which must come from `getSession`, never from request input.
 // Failures the user can fix come back as `{ ok: false, code, message }`; `message` is plain copy
@@ -40,9 +43,11 @@ export {
   validateLogo,
   MAX_TITLE_LENGTH,
   MAX_LOGO_LENGTH,
+  MAX_CODES_PER_USER,
   LINK_CACHE_TTL_SECONDS,
   SHORT_LINK_ORIGIN,
   APP_ORIGIN,
+  programmeUrl,
 } from "./codes";
 export type {
   Code,
@@ -60,3 +65,13 @@ export type {
 export { recordScan, scanSummary } from "./scans";
 export type { Device, ScanInput, ScanSummary } from "./scans";
 
+
+export {
+  getProgramme,
+  getPublicProgramme,
+  programmeTimes,
+  validateProgramme,
+  MAX_PROGRAMME_ITEMS,
+  MAX_PROGRAMME_TITLE_LENGTH,
+} from "./programmes";
+export type { Programme, ProgrammeItem } from "./programmes";

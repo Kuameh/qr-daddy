@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowLeft, Check, CheckCircle, Copy, DownloadSimple, Trash, WarningCircle } from "@phosphor-icons/react";
-import type { Code } from "@qr-daddy/core";
+import { ArrowLeft, ArrowSquareOut, Check, CheckCircle, Copy, DownloadSimple, Trash, WarningCircle } from "@phosphor-icons/react";
+import type { Code, Programme } from "@qr-daddy/core";
 import { encode, toSvg } from "@qr-daddy/qr";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
@@ -13,6 +13,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { apiRequest, getApiErrorText } from "@/lib/api-client";
 import { downloadPdf, downloadPng, downloadSvg } from "@/lib/download";
 import { prettyUrl } from "@/lib/format";
+import { clockTime, programmePath, programmeTimes } from "@/lib/programme";
 import { readStyle, svgOptions } from "@/lib/qr-style";
 
 const card = "flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4 md:p-6";
@@ -80,6 +81,26 @@ function PointsTo({ codeId, destination }: { codeId: string; destination: string
 	);
 }
 
+/** "Programme": the page this code opens. Changing it changes what printed copies open. */
+function ProgrammeCard({ codeId, slug, programme }: { codeId: string; slug: string; programme: Programme }) {
+	const { starts, end } = programmeTimes(programme);
+	const count = programme.items.length;
+	return (
+		<section className={card} aria-labelledby="programme">
+			<div className="flex flex-col gap-2">
+				<h2 id="programme" className="font-display text-step md:text-2xl">Programme</h2>
+				<p className="text-sm text-ink-soft">
+					{count} {count === 1 ? "item" : "items"}, {clockTime(starts[0])} to {clockTime(end)}. Change it any time; printed copies keep working.
+				</p>
+			</div>
+			<div className="grid grid-cols-2 gap-2">
+				<a href={`/app/codes/${codeId}/programme`} className={secondaryButton}>Edit</a>
+				<a href={programmePath(slug)} target="_blank" className={`${secondaryButton} gap-2`}>View page <ArrowSquareOut size={18} /></a>
+			</div>
+		</section>
+	);
+}
+
 /** "What it holds": a static code's content, read back for people. Read-only: it's in the pattern. */
 function WhatItHolds({ fields }: { fields: HeldField[] }) {
 	const [revealed, setRevealed] = useState(false);
@@ -115,8 +136,10 @@ function WhatItHolds({ fields }: { fields: HeldField[] }) {
  * points and its scans (`analytics`, rendered on the server); a static code shows what it holds.
  * Phones stack everything in one column, with delete at the very end.
  */
-export function CodeDetail({ code, name, madeOn, allTimeScans, analytics }: {
+export function CodeDetail({ code, programme, name, madeOn, allTimeScans, analytics }: {
 	code: Code;
+	/** Set when we host this code's page. */
+	programme: Programme | null;
 	name: string;
 	madeOn: string;
 	allTimeScans: string;
@@ -212,7 +235,9 @@ export function CodeDetail({ code, name, madeOn, allTimeScans, analytics }: {
 							<p className="text-xs text-ink-soft">PNG for WhatsApp and the web. SVG or PDF for print shops.</p>
 						</div>
 					</section>
-					{code.kind === "dynamic" && <PointsTo codeId={code.id} destination={code.destination} />}
+					{code.kind === "dynamic" && (programme
+						? <ProgrammeCard codeId={code.id} slug={code.slug} programme={programme} />
+						: <PointsTo codeId={code.id} destination={code.destination} />)}
 					{deleteTrigger("max-md:hidden")}
 				</div>
 				<div className="min-w-0 flex-1">
@@ -226,6 +251,7 @@ export function CodeDetail({ code, name, madeOn, allTimeScans, analytics }: {
 				{code.kind === "dynamic" ? (
 					<p className="text-base text-ink-soft md:text-sm">
 						{name} stops working straight away. Anyone who scans a printed copy will see a page saying the code no longer works.
+						{programme ? " Its programme page goes too." : ""}
 						{allTimeScans === "0" ? "" : ` Its ${allTimeScans} ${allTimeScans === "1" ? "scan goes" : "scans go"} too.`} You can't undo this.
 					</p>
 				) : (

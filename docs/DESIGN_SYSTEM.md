@@ -1,4 +1,4 @@
-# QR Daddy design system · v1.7
+# QR Daddy design system · v1.8
 
 QR Daddy is a calm tool with a loud voice. The working surface (the generator) is
 neutral, precise and quiet, like Linear. Personality lives in a few deliberate places:
@@ -13,8 +13,9 @@ Your codes, code detail; 18 frames).
 
 **Product rule.** Making and downloading a static code never needs an account: every content
 type, style, logo and PNG/SVG/PDF download works signed out, with no sign-in prompt in the way.
-The only thing that asks for an account is turning on **Dynamic**, and it explains the benefit
-(change where the code points after printing, see its scans) instead of blocking. Signing in is
+Two things ask for an account: turning on **Dynamic**, which explains the benefit
+(change where the code points after printing, see its scans) instead of blocking, and **Programme**,
+because we host the page. Signing in is
 a benefit, never a gate. Signed in, every code downloaded from the generator (static or dynamic) is
 saved to Your codes in its style, so it can be downloaded again; signed out, nothing is saved.
 
@@ -133,7 +134,7 @@ A hard shadow always comes with a 2–3px ink border (`sticker-edge` on stickers
 Phosphor (`@phosphor-icons/react`, `/dist/ssr` in server components), regular weight,
 14–24px. In use: `List`, `X`, `ArrowLeft`, `ArrowRight`, `UploadSimple`, `WarningCircle`,
 `CaretDown`, `CaretRight`, `SignOut`, `Plus`, `Copy`, `Check`, `CheckCircle`,
-`DownloadSimple`, `Trash`, `EnvelopeSimple`, `DeviceMobile`, `Desktop`, `DeviceTablet`,
+`DownloadSimple`, `Trash`, `ArrowUp`, `ArrowDown`, `ArrowSquareOut`, `EnvelopeSimple`, `DeviceMobile`, `Desktop`, `DeviceTablet`,
 `Question`. Don't add another icon set.
 
 ## 3. Layout
@@ -210,6 +211,13 @@ Bottom-centre, 24px up: `bg-ink text-surface` pill (`rounded-xl`), `CheckCircle`
 - **Static rows:** same columns. The thumbnail renders the stored QR text in its style (a code with a logo is encoded at High error correction so its pattern matches the print; the logo itself isn't loaded in the list or drawn at 48px); under the name, the **type label** (Link / Wi-Fi / Contact / SMS / Email, `text-sm ink-soft`) takes the short link's place. Points to shows the link for Link codes and stays empty otherwise; the scans column reads "Not dynamic" (`text-sm ink-soft`) and Last scanned is empty. Phones show thumbnail, name and type label only. Names: link → host/path, Wi-Fi → network name, contact → name, SMS → phone, email → address.
 - **Count line:** "8 codes · 903 scans in the last 7 days" (every kind counted; scans come from dynamic codes, and the scans part is left off when there are none).
 - **Empty state:** one panel: ghost code (`ghost`, dots) on `surface-sunken` on the left (on top on phones), then "No codes yet.", "Every code you download while signed in is kept here, so you can download it again any time.", three numbered steps (Make a code · Download it · Turn on Dynamic for links; same 28px ink circles as the generator) and "New code" (primary, `Plus`). "New code" opens the generator (`/#create`).
+
+### Programme (`components/programmes`)
+An event's order of events, hosted at `/p/<slug>` behind a dynamic code.
+- **Way in:** a **Programme** chip after Email in the generator, a link to `/app/programme/new` (signed out, through sign-in and back).
+- **Editor (`/app/programme/new`, `/app/codes/[id]/programme`):** the generator's panel: controls 440px on the left, preview on the right (below on phones). Steps: "What's on?" (title, organiser, date, starts at, venue), "In what order?" (one card per item: number and worked-out start time, move up, move down, remove; What happens, Who leads, Minutes, Make it stand out; "Add item"), "Make it yours" (`StyleControls`, shared with the generator). The preview is the page itself with the code sticker above it, and follows the scroll on desktop. Save sits in a bar pinned to the bottom of the screen; "Save and get the code" opens the code's detail, "Save changes" goes back to it. One error line beside the button, cleared by the next edit.
+- **Public page:** logo (40px) + organiser, then a header in the code's colour with white text (`sticker-edge` when that colour is under 4.5:1 with white), then the items: start time and length on the left (80px), what happens and who leads on the right. An item that stands out gets `bg-chip` and `text-step` display. At most 680px wide; type grows by container width, so the preview matches a phone. Footer "Made with QR Daddy". Gone: "This programme isn't here anymore." + "Ask them for a new code or link."
+- **Code detail:** a "Programme" card (item count, times, Edit, View page) takes the place of Points to.
 
 ### What it holds (static code detail)
 A card like Points to: "What it holds" (display, `text-step`), "This is written into the code itself, so it can't change. To hold something else, make a new code.", then label (`text-xs ink-soft`) over value (`text-base`) rows read back from the QR text: Link; Network name + Password (dots with a Show / Hide text button; "None" for open networks); Name, Business, Phone, Email; Phone number + Message; Send to, Subject, Message. Read-only.
@@ -332,6 +340,8 @@ so emails are the one place hex values are written out, inline, from this palett
 - Always include the raw link under the button, a plain-text part, and a plain "didn't ask for this?" line.
 
 ## Changelog
+
+- **v1.8 · 2026-12-28** Programme pages: the generator chip, the editor, the hosted page and the code detail card. Pattern, colour and logo controls moved to `StyleControls`, shared by the generator and the editor. Icons `ArrowUp`, `ArrowDown`, `ArrowSquareOut`.
 
 - **v1.7 · 2026-10-29** Saved codes keep their logo: the generator keeps the original for its preview and files and saves a copy shrunk to 512px (PNG, WebP or JPEG on white) with the code (style gains `logoSize`); the detail sticker and its PNG/SVG/PDF downloads use that copy at the original error correction. New logo states: can't be read, saved without its logo, refused by the server.
 

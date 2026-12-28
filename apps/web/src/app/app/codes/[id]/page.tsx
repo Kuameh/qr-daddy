@@ -1,4 +1,4 @@
-import { getCode, scanSummary } from "@qr-daddy/core";
+import { getCode, getProgramme, scanSummary } from "@qr-daddy/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CodeDetail } from "@/components/codes/code-detail";
@@ -18,7 +18,8 @@ export default async function CodePage({ params }: PageProps<"/app/codes/[id]">)
 	const code = await getCode(deps, user.id, id);
 	if (!code) notFound();
 	// Static codes have no scans, so they skip the summary query.
-	const summary = code.kind === "dynamic" ? await scanSummary(deps, user.id, id, { days: 30 }) : null;
+	const [summary, programme] =
+		code.kind === "dynamic" ? await Promise.all([scanSummary(deps, user.id, id, { days: 30 }), getProgramme(deps, user.id, id)]) : [null, null];
 
 	return (
 		<>
@@ -26,6 +27,7 @@ export default async function CodePage({ params }: PageProps<"/app/codes/[id]">)
 			<main className="mx-auto flex w-full max-w-page flex-col gap-6 px-4 pt-5 pb-16 md:px-10 md:pt-6">
 				<CodeDetail
 					code={code}
+					programme={programme}
 					name={codeName(code)}
 					madeOn={formatDate(code.createdAt)}
 					allTimeScans={formatCount(summary?.allTime ?? 0)}
