@@ -3,9 +3,9 @@ import { apiError, failureResponse, handle, jsonBody, SIGNED_OUT_MESSAGE } from 
 import { coreDeps } from "@/lib/server/cloudflare";
 import { currentUser } from "@/lib/server/session";
 
-/** Changes the user's code. Body: any of `{ destination, title, style }`. Answers the updated code. */
+/** Changes the user's code. Body: any of `{ destination, title, style, logo, programme }`. Answers the updated code. */
 export async function PATCH(request: Request, { params }: RouteContext<"/api/codes/[id]">) {
-	return handle(async () => {
+	return handle(request, async () => {
 		const user = await currentUser();
 		if (!user) return apiError(401, SIGNED_OUT_MESSAGE);
 		const body = (await jsonBody(request)) ?? {};
@@ -13,14 +13,16 @@ export async function PATCH(request: Request, { params }: RouteContext<"/api/cod
 		if (typeof body.destination === "string") patch.destination = body.destination;
 		if (typeof body.title === "string" || body.title === null) patch.title = body.title;
 		if ("style" in body) patch.style = body.style;
+		if (typeof body.logo === "string" || body.logo === null) patch.logo = body.logo;
+		if ("programme" in body) patch.programme = body.programme;
 		const result = await updateCode(await coreDeps(), user.id, (await params).id, patch);
 		return result.ok ? Response.json(result.value) : failureResponse(result);
 	});
 }
 
 /** Deletes the user's code; its short link stops working at once. */
-export async function DELETE(_request: Request, { params }: RouteContext<"/api/codes/[id]">) {
-	return handle(async () => {
+export async function DELETE(request: Request, { params }: RouteContext<"/api/codes/[id]">) {
+	return handle(request, async () => {
 		const user = await currentUser();
 		if (!user) return apiError(401, SIGNED_OUT_MESSAGE);
 		const result = await deleteCode(await coreDeps(), user.id, (await params).id);

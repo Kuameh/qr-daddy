@@ -10,15 +10,26 @@ export function deviceClass(userAgent: string): Device {
   return "desktop";
 }
 
+// Headers come from whoever is scanning, so both are bounded: the patterns above slow down
+// quadratically on a long User-Agent, and the referrer is stored with every scan.
+const MAX_USER_AGENT_LENGTH = 512;
+const MAX_HOSTNAME_LENGTH = 253; // The DNS limit.
+
 function referrerHost(request: Request): string | null {
-  const referer = request.headers.get("Referer");
-  return referer ? (URL.parse(referer)?.hostname ?? null) : null;
+  const host = URL.parse(request.headers.get("Referer") ?? "")?.hostname;
+  return host && host.length <= MAX_HOSTNAME_LENGTH ? host : null;
 }
+
+const SECURITY_HEADERS = {
+  "Cache-Control": "no-store",
+  "Strict-Transport-Security": "max-age=31536000",
+  "X-Content-Type-Options": "nosniff",
+};
 
 function redirect(location: string): Response {
   return new Response(null, {
     status: 302,
-    headers: { Location: location, "Cache-Control": "no-store" },
+    headers: { ...SECURITY_HEADERS, Location: location },
   });
 }
 
@@ -42,19 +53,25 @@ export default {
       return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
     }
     // Link rewriters and some scanner apps add a trailing slash; the slug is what's between them.
-    const slug = new URL(request.url).pathname.replace(/^\/+|\/+$/g, "");
+    const slug = new URL(request.url).pathname.split("/").filter(Boolean).join("/");
     if (slug === "") return redirect(APP_ORIGIN);
 
     const deps: Deps = { db: env.DB, kv: env.LINKS };
     const target = await resolveSlug(deps, slug);
-    if (!target) {
+    // Browsers normalise a link the same way; doing it here keeps line breaks out of the header.
+    const destination = target && URL.parse(target.destination);
+    if (!destination || !/^https?:$/.test(destination.protocol)) {
       return new Response(NOT_ACTIVE, {
         status: 404,
-        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+        headers: {
+          ...SECURITY_HEADERS,
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        },
       });
     }
 
-    const userAgent = request.headers.get("User-Agent") ?? "";
+    const userAgent = (request.headers.get("User-Agent") ?? "").slice(0, MAX_USER_AGENT_LENGTH);
     if (request.method === "GET" && !BOT.test(userAgent)) {
       ctx.waitUntil(
         recordScan(deps, {
@@ -66,6 +83,6 @@ export default {
         }),
       );
     }
-    return redirect(target.destination);
+    return redirect(destination.href);
   },
 } satisfies ExportedHandler<Env>;
