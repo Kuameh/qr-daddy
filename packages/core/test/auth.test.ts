@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   getSession,
   LOGIN_LINK_TTL_MS,
+  LOGIN_LINKS_PER_NETWORK,
   LOGIN_LINKS_PER_WINDOW,
   cancelMagicLink,
   requestMagicLink,
@@ -66,7 +67,9 @@ describe("magic link", () => {
 
   it("rejects an email that isn't shaped like one", async () => {
     const { deps } = testDeps();
-    for (const email of ["", "ama", "ama@example", "a b@example.com"]) {
+    // The last ones could reach ama@example.com under a name the per-email limit hasn't seen.
+    const refused = ["", "ama", "ama@example", "a b@example.com", "x<ama@example.com>", "ama@example.com,b", '"x"ama@example.com', "ama\u0000@example.com"];
+    for (const email of refused) {
       const result = await requestMagicLink(deps, email);
       expect(result.ok || result.code).toBe("bad_email");
     }
@@ -112,6 +115,32 @@ describe("sign-in link rate limit", () => {
     const results = await Promise.all(Array.from({ length: 10 }, () => requestMagicLink(deps, "flood@example.com")));
     expect(results.filter((r) => r.ok)).toHaveLength(3);
     expect(results.filter((r) => !r.ok && r.code === "rate_limited")).toHaveLength(7);
+  });
+
+  it("allows 10 links per network per 15 minutes over all addresses, even at the same time", async () => {
+    const { deps, advance } = testDeps();
+    const ask = (ip: string) => requestMagicLink(deps, `${crypto.randomUUID()}@example.com`, ip);
+    const results = await Promise.all(Array.from({ length: 15 }, () => ask("203.0.113.7")));
+    expect(results.filter((r) => r.ok)).toHaveLength(LOGIN_LINKS_PER_NETWORK);
+    expect(await ask("203.0.113.7")).toEqual({
+      ok: false,
+      code: "rate_limited",
+      message: "Too many sign-in emails were asked for from your internet connection. Try again in 15 minutes.",
+    });
+    unwrap(await ask("203.0.113.8"));
+
+    advance(LOGIN_LINK_TTL_MS);
+    unwrap(await ask("203.0.113.7"));
+    const kept = await env.DB.prepare("SELECT COUNT(*) AS n FROM login_tokens WHERE network LIKE '203.0.113.%'").first("n");
+    expect(kept).toBe(1); // addresses past the window are cleared
+  });
+
+  it("counts an IPv6 /64 as one network", async () => {
+    const { deps } = testDeps();
+    const ask = (ip: string) => requestMagicLink(deps, `${crypto.randomUUID()}@example.com`, ip);
+    for (let i = 1; i <= LOGIN_LINKS_PER_NETWORK; i++) unwrap(await ask(i % 2 ? `2001:db8::${i}` : `2001:db8:0:0:${i}:0:0:1`));
+    expect((await ask("2001:db8::ffff:1")).ok).toBe(false);
+    unwrap(await ask("2001:db8:0:1::1"));
   });
 
   it("gives the slot back when a link is cancelled because it couldn't be sent", async () => {

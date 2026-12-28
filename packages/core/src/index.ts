@@ -23,6 +23,7 @@ export {
   normalizeEmail,
   LOGIN_LINK_TTL_MS,
   LOGIN_LINKS_PER_WINDOW,
+  LOGIN_LINKS_PER_NETWORK,
   SESSION_TTL_MS,
   SESSION_COOKIE,
 } from "./auth";

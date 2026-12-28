@@ -10,14 +10,14 @@ const SENDER = "QR Daddy <signin@qr.ashiangmor.com>";
 
 /** Emails a sign-in link. Body: `{ email, next? }`. Answers `{ email }`, the address it went to. */
 export async function POST(request: Request) {
-	return handle(async () => {
+	return handle(request, async () => {
 		const body = await jsonBody(request);
 		const email = typeof body?.email === "string" ? body.email : "";
 		const next = safeNextPath(typeof body?.next === "string" ? body.next : null);
 
 		const env = await cloudflareEnv();
 		const deps = { db: env.DB, kv: env.LINKS };
-		const result = await requestMagicLink(deps, email);
+		const result = await requestMagicLink(deps, email, request.headers.get("CF-Connecting-IP"));
 		if (!result.ok) return failureResponse(result);
 
 		const to = normalizeEmail(email)!;

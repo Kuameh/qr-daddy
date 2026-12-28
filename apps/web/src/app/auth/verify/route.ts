@@ -1,14 +1,17 @@
 import { SESSION_COOKIE, verifyMagicLink } from "@qr-daddy/core";
 import { NextResponse, type NextRequest } from "next/server";
 import { coreDeps } from "@/lib/server/cloudflare";
+import { isFromOurPages } from "@/lib/server/origin";
 import { safeNextPath } from "@/lib/safe-next";
 
 /**
  * Finishes sign-in from the /auth/continue form: uses up the link token, starts a session and
  * goes on to `next`, or back to /sign-in to explain. POST only, so link scanners that open the
- * emailed link can't use the token up.
+ * emailed link can't use the token up, and only from our own page, so another site can't quietly
+ * sign someone in to an account that isn't theirs.
  */
 export async function POST(request: NextRequest) {
+	if (!isFromOurPages(request)) return NextResponse.redirect(new URL("/sign-in?link=unknown", request.url), 303);
 	const form = await request.formData();
 	const token = String(form.get("token") ?? "");
 	const next = safeNextPath(String(form.get("next") ?? ""));

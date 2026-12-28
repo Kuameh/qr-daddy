@@ -52,6 +52,14 @@ describe("rendered codes scan", () => {
 	});
 });
 
+describe("colour markup", () => {
+	it.each(["foreground", "background", "eye"])("escapes %s so it can't end the attribute or open a tag", (key) => {
+		const svg = toSvg(encode(TEXTS.link), { [key]: `red"/><script>alert(1)</script>` });
+		expect(svg).toContain(`fill="red&quot;/&gt;&lt;script&gt;alert(1)&lt;/script&gt;"`);
+		expect(svg).not.toContain("<script");
+	});
+});
+
 describe("logo markup", () => {
 	it("escapes the logo href so it can't end the attribute or open a tag", () => {
 		const href = `data:image/png;base64,AA"/><script>alert(1)</script><x a="&`;

@@ -8,7 +8,7 @@ import { currentUser } from "@/lib/server/session";
  * `kind` is "dynamic" (default) or "static". A static code saved again answers the existing one.
  */
 export async function POST(request: Request) {
-	return handle(async () => {
+	return handle(request, async () => {
 		const user = await currentUser();
 		if (!user) return apiError(401, SIGNED_OUT_MESSAGE);
 		const body = await jsonBody(request);

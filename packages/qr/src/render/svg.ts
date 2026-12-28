@@ -11,7 +11,7 @@ export interface SvgOptions extends StyleOptions {
 
 const ATTRIBUTE_ESCAPES: Record<string, string> = { "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" };
 
-/** Escapes a value for a double-quoted XML attribute. The logo href comes from the user. */
+/** Escapes a value for a double-quoted XML attribute. The logo and the colours can come from saved or typed input. */
 function attribute(value: string): string {
 	return value.replace(/[&"<>]/g, (c) => ATTRIBUTE_ESCAPES[c]);
 }
@@ -26,9 +26,9 @@ export function toSvg(qr: qrcodegen.QrCode, options: SvgOptions = {}): string {
 
 	const dims = options.size ? ` width="${options.size}" height="${options.size}"` : "";
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}"${dims} shape-rendering="geometricPrecision">`
-		+ `<rect width="${box}" height="${box}" fill="${background}"/>`
-		+ `<path fill="${foreground}" d="${modules}"/>`
-		+ `<g fill="${eye}">${eyeMarkup}</g>`
+		+ `<rect width="${box}" height="${box}" fill="${attribute(background)}"/>`
+		+ `<path fill="${attribute(foreground)}" d="${modules}"/>`
+		+ `<g fill="${attribute(eye)}">${eyeMarkup}</g>`
 		+ logoMarkup
 		+ `</svg>`;
 }

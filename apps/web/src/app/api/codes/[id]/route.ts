@@ -5,7 +5,7 @@ import { currentUser } from "@/lib/server/session";
 
 /** Changes the user's code. Body: any of `{ destination, title, style, logo }`. Answers the updated code. */
 export async function PATCH(request: Request, { params }: RouteContext<"/api/codes/[id]">) {
-	return handle(async () => {
+	return handle(request, async () => {
 		const user = await currentUser();
 		if (!user) return apiError(401, SIGNED_OUT_MESSAGE);
 		const body = (await jsonBody(request)) ?? {};
@@ -20,8 +20,8 @@ export async function PATCH(request: Request, { params }: RouteContext<"/api/cod
 }
 
 /** Deletes the user's code; its short link stops working at once. */
-export async function DELETE(_request: Request, { params }: RouteContext<"/api/codes/[id]">) {
-	return handle(async () => {
+export async function DELETE(request: Request, { params }: RouteContext<"/api/codes/[id]">) {
+	return handle(request, async () => {
 		const user = await currentUser();
 		if (!user) return apiError(401, SIGNED_OUT_MESSAGE);
 		const result = await deleteCode(await coreDeps(), user.id, (await params).id);
